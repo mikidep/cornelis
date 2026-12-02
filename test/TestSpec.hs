@@ -4,15 +4,16 @@
 module TestSpec where
 
 import           Control.Concurrent (threadDelay)
+import           Control.Concurrent.Chan.Unagi (newChan, readChan)
 import           Control.Monad (void)
 import           Control.Monad.State.Class (gets)
-import           Cornelis.Agda (getAgda, withAgda)
+import           Cornelis.Agda (getAgda, runIOTCM, withAgda)
 import           Cornelis.InfoWin (closeInfoWindows)
 import           Cornelis.Offsets (toOneIndexed)
 import           Cornelis.Pretty (prettyGoals)
 import           Cornelis.Subscripts (decNextDigitSeq, incNextDigitSeq)
 import           Cornelis.Types
-import           Cornelis.Types.Agda (Rewrite (..))
+import           Cornelis.Types.Agda (Rewrite (..), Interaction' (Cmd_compute_toplevel), ComputeMode (DefaultCompute))
 import           Cornelis.Utils (objectToInt, withBufferStuff, withLocalEnv)
 import           Cornelis.Vim
 import           Data.Aeson (eitherDecode)
@@ -27,7 +28,10 @@ import           Neovim.Test
 import           Plugin
 import           Prettyprinter (defaultLayoutOptions, layoutPretty, unAnnotate)
 import           Prettyprinter.Render.Text (renderStrict)
+import           System.FilePath ((</>))
+import           System.IO.Temp (withSystemTempDirectory)
 import           System.Process (getProcessExitCode)
+import qualified System.Timeout as Timeout
 import           Test.Hspec
 import           Utils
 import           Lib (cornelisInit, giveText29, respond)
@@ -130,6 +134,57 @@ spec = focus $ do
         processExit <- liftIO $ getProcessExitCode $ a_hdl agda
         liftIO $ M.member b buffers `shouldBe` False
         liftIO $ processExit `shouldSatisfy` isJust
+
+  it "aborts busy Agda and reloads using the same process" $
+    withSystemTempDirectory "cornelis-abort" $ \dir -> do
+      let file = dir </> "Busy.agda"
+      writeFile file $ unlines
+        [ "module Busy where"
+        , "open import Agda.Builtin.Nat"
+        , "{-# TERMINATING #-}"
+        , "loop : Nat"
+        , "loop = loop"
+        ]
+      withVim timeout $ \_ _ -> do
+        env <- cornelisInit
+        (responses, received) <- liftIO newChan
+        let untilResponse expected = do
+              response <- ar_message <$> readChan received
+              if expected response then pure () else untilResponse expected
+            awaitResponse expected = liftIO $ do
+              result <- Timeout.timeout 10e6 $ untilResponse expected
+              result `shouldBe` Just ()
+        -- Observe the real protocol responses without the UI response worker
+        -- consuming them. An infinite normalization makes the busy case
+        -- deterministic, without depending on a large module's checking time.
+        withLocalEnv (env { ce_stream = responses }) $ do
+          vim_command $ "edit " <> T.pack file
+          load
+          awaitResponse (== InteractionPoints [])
+          b <- vim_get_current_buffer
+          agda <- getAgda b
+          runIOTCM (Cmd_compute_toplevel DefaultCompute "loop") agda
+          -- Let normalization start. Do not time out a readChan here: a
+          -- cancelled read can consume the next response (DoneAborting).
+          liftIO $ threadDelay 200000
+          buffer_set_lines b (-1) (-1) False $ V.fromList
+            [ "value : Nat", "value = ?" ]
+          load
+          awaitResponse (== DoneAborting)
+          -- The new goal proves the reload picked up the edited buffer.
+          awaitResponse $ \case
+            DisplayInfo (AllGoalsWarnings [_] [] [] []) -> True
+            _ -> False
+          let hasGoal = \case
+                InteractionPoints [_] -> True
+                _ -> False
+          awaitResponse hasGoal
+          -- An idle reload must also work, and aborting must not kill Agda.
+          load
+          awaitResponse hasGoal
+          processExit <- liftIO $ getProcessExitCode $ a_hdl agda
+          liftIO $ processExit `shouldBe` Nothing
+          buffer_get_number b >>= detachBuffer
 
   it "adds the old cursor position to the jumplist before an error jump" $ do
     withVim timeout $ \w b -> do

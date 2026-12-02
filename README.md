@@ -90,6 +90,8 @@ Commands with a `<CM>` argument take an optional compute mode argument:
 
 If Agda is stuck executing a command (e.g. if normalization takes too long),
 abort the command with `:CornelisAbort`.
+Issuing `:CornelisLoad` while Agda is busy aborts the ongoing task and loads
+the current buffer again.
 
 If you need to restart the plugin (eg if Agda is stuck in a loop), you can
 restart everything via `:CornelisRestart`.

@@ -22,7 +22,7 @@ import           Cornelis.Utils
 import           Cornelis.Vim
 import           Data.Bool (bool)
 import           Data.Foldable (for_, fold, toList)
-import           Data.IORef (IORef, readIORef, atomicModifyIORef)
+import           Data.IORef (IORef, atomicModifyIORef)
 import           Data.List
 import qualified Data.Map as M
 import           Data.Ord
@@ -78,14 +78,15 @@ atomicSwapIORef r x = atomicModifyIORef r (x,)
 load :: Neovim CornelisEnv ()
 load = withAgda $ withCurrentBuffer $ \b -> do
   agda <- getAgda b
-  ready <- liftIO $ readIORef $ a_ready agda
-  if ready then do
-    vim_command "silent! noautocmd w"
-    name <- buffer_get_name $ a_buffer agda
-    flip runIOTCM agda $ Cmd_load name []
-    buffer_get_number b >>= resetDiff
-    updateLineIntervals b
-  else vim_report_error "Agda is busy, not ready to load"
+  vim_command "silent! noautocmd w"
+  name <- buffer_get_name $ a_buffer agda
+  -- Agda aborts only commands preceding Cmd_abort, so the following load
+  -- survives. Aborting while idle is harmless and avoids a race with the
+  -- writer thread when several loads are requested in quick succession.
+  runIOTCM Cmd_abort agda
+  flip runIOTCM agda $ Cmd_load name []
+  buffer_get_number b >>= resetDiff
+  updateLineIntervals b
 
 questionToMeta :: Buffer -> Neovim CornelisEnv ()
 questionToMeta b = withBufferStuff b $ \bs -> do

@@ -98,6 +98,7 @@ respond b (HighlightingInfo _remove hl) = do
     & #bs_ip_exts <>~ M.compose extmap (fmap ip_interval' $ bs_ips bs)
 respond _ (RunningInfo _ x) = reportInfo x
 respond _ ClearRunningInfo = reportInfo ""
+respond _ DoneAborting = pure ()
 respond b (JumpToError _ pos) = do
   -- HACK(sandy): See #113. Agda reports error positions in sent messages
   -- relative to the *bytes* attached to the sent interval. But we can't easily

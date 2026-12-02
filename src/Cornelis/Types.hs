@@ -151,6 +151,7 @@ data Response
   | ClearHighlighting -- TokenBased
   | HighlightingInfo Bool [Highlight]
   | ClearRunningInfo
+  | DoneAborting
   | RunningInfo Int Text
   | Status
     { status_checked :: Bool
@@ -393,6 +394,8 @@ instance FromJSON Response where
         MakeCase <$> parseJSON v
       "ClearRunningInfo" ->
         pure ClearRunningInfo
+      "DoneAborting" ->
+        pure DoneAborting
       "HighlightingInfo" ->
         (obj .: "info") >>= \info ->
           HighlightingInfo <$> info .: "remove" <*> info .: "payload"
